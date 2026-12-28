@@ -1,0 +1,46 @@
+== Physical Plan ==
+ObjectHashAggregate (7)
++- Exchange (6)
+   +- ObjectHashAggregate (5)
+      +- * Project (4)
+         +- Generate (3)
+            +- * ColumnarToRow (2)
+               +- Scan parquet  (1)
+
+
+(1) Scan parquet 
+Output [2]: [skills#0, salary_net_rub#1]
+Batched: true
+Location: InMemoryFileIndex [file:/Users/artemmeteorolog/data_engineering/hw_spark_execution/data/silver.parquet]
+ReadSchema: struct<skills:array<string>,salary_net_rub:decimal(14,2)>
+
+(2) ColumnarToRow [codegen id : 1]
+Input [2]: [skills#0, salary_net_rub#1]
+
+(3) Generate
+Input [2]: [skills#0, salary_net_rub#1]
+Arguments: explode(flatten(transform(skills#0, lambdafunction(transform(slice(skills#0, (lambda y_2#4 + 2), ((size(skills#0, false) - lambda y_2#4) - 1)), lambdafunction(array(lambda x_1#3, lambda x_3#5), lambda x_3#5, false)), lambda x_1#3, lambda y_2#4, false)))), [salary_net_rub#1], false, [skills#6]
+
+(4) Project [codegen id : 2]
+Output [3]: [skills#6, salary_net_rub#1, size(skills#6, false) AS stack_size#8]
+Input [2]: [salary_net_rub#1, skills#6]
+
+(5) ObjectHashAggregate
+Input [3]: [skills#6, salary_net_rub#1, stack_size#8]
+Keys [2]: [stack_size#8, skills#6]
+Functions [3]: [partial_count(1), partial_count(salary_net_rub#1), partial_percentile(salary_net_rub#1, 0.5, 1, 0, 0, false)]
+Aggregate Attributes [3]: [count#18L, count#19L, buf#20]
+Results [5]: [stack_size#8, skills#6, count#21L, count#22L, buf#23]
+
+(6) Exchange
+Input [5]: [stack_size#8, skills#6, count#21L, count#22L, buf#23]
+Arguments: hashpartitioning(stack_size#8, skills#6, 8), ENSURE_REQUIREMENTS, [plan_id=34]
+
+(7) ObjectHashAggregate
+Input [5]: [stack_size#8, skills#6, count#21L, count#22L, buf#23]
+Keys [2]: [stack_size#8, skills#6]
+Functions [3]: [count(1), count(salary_net_rub#1), percentile(salary_net_rub#1, 0.5, 1, 0, 0, false)]
+Aggregate Attributes [3]: [count(1)#15L, count(salary_net_rub#1)#16L, percentile(salary_net_rub#1, 0.5, 1, 0, 0, false)#17]
+Results [5]: [stack_size#8, skills#6, count(1)#15L AS vacancy_count#9L, count(salary_net_rub#1)#16L AS salary_count#10L, cast(percentile(salary_net_rub#1, 0.5, 1, 0, 0, false)#17 as decimal(16,3)) AS median#11]
+
+
