@@ -1,0 +1,143 @@
+\documentclass[a4paper,12pt]{article}
+
+\usepackage[a4paper,top=18mm,bottom=17mm,left=18mm,right=18mm,footskip=8mm]{geometry}
+\usepackage{fontspec}
+\usepackage[russian]{babel}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+
+\IfFileExists{DejaVuSerif.ttf}{%
+  \setmainfont{DejaVuSerif.ttf}[BoldFont=DejaVuSerif-Bold.ttf]%
+}{%
+  \IfFontExistsTF{DejaVu Serif}{\setmainfont{DejaVu Serif}}{\setmainfont{Times New Roman}}%
+}
+\IfFileExists{DejaVuSansMono.ttf}{%
+  \setmonofont{DejaVuSansMono.ttf}[BoldFont=DejaVuSansMono-Bold.ttf]%
+}{%
+  \IfFontExistsTF{DejaVu Sans Mono}{\setmonofont{DejaVu Sans Mono}}{\setmonofont{Courier New}}%
+}
+
+\hypersetup{pdftitle={Инженерия данных. Физический план и стадии выполнения Spark},
+  pdfauthor={Щербаков Артём}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{7pt}
+\setlength{\emergencystretch}{5em}
+\pagestyle{plain}
+\urlstyle{tt}
+
+\newcommand{\reportsection}[2]{%
+  \par\vspace{6pt}\noindent{\raggedright\bfseries\fontsize{17.2}{21}\selectfont #1\quad #2\par}%
+  \nobreak\vspace{5pt}%
+}
+\begin{document}
+
+\vspace*{78pt}
+{\centering
+  {\fontsize{17.2}{21}\selectfont Инженерия данных\par}
+  \vspace{36pt}
+  {\fontsize{20.7}{25}\selectfont Физический план и стадии выполнения Spark\par}
+  \vspace{55pt}
+  Щербаков Артём\par
+}
+\vspace{59pt}
+GitHub\par
+{\small\href{https://github.com/Artemmeteo/hw-spark-execution}{\nolinkurl{Artemmeteo/hw-spark-execution}}\par}
+
+Jupyter Notebook\par
+{\small\href{https://github.com/Artemmeteo/hw-spark-execution/blob/main/notebooks/spark_execution.ipynb}{\nolinkurl{notebooks/spark_execution.ipynb}}\par}
+
+Скринкаст\par
+{\small\href{https://drive.google.com/file/d/1-BRVP3d1xskP1vVzNHGANYUB5u3IEbE7/view?usp=sharing}{\underline{Смотреть на Google Drive}}\par}
+
+\newpage
+{\raggedright\bfseries\fontsize{15}{18}\selectfont Вопрос 1. Какая команда в вашей программе запустила вычисления и почему Spark смог показать план ещё до её выполнения?\par}\vspace{5pt}
+
+\normalsize\setlength{\parskip}{7pt}
+\textbf{Ответ.} Расчёт запустила строка {\ttfamily result = pair\_stats.toArrow()} в разделе 4. В Spark UI ей соответствует \textbf{Job 0}. В таблице \textit{Completed Stages} под графом в описании обеих стадий виден вызов {\ttfamily toArrow}.
+
+До этой строки Spark уже знал, \textbf{что нужно вычислить}. При чтении Parquet я указал схему и путь к файлу. Вызов {\ttfamily pair\_stats = count\_stacks(vacancies)} добавил к описанию источника преобразования для построения пар, группировки и расчёта метрик. Spark откладывает обработку строк до того момента, когда понадобится результат - это ленивое выполнение.
+
+Поэтому {\ttfamily pair\_stats.explain(mode="formatted")} мог построить и вывести физический план заранее. Например, уже в разделе 3 видны ключи группировки и число партиций после {\ttfamily Exchange}. Чтобы выбрать эти операции, Spark достаточно знать схему, выражения запроса и настройки выполнения. Значения медиан на этом этапе ещё не вычислены.
+
+Вызов {\ttfamily toArrow()} требует получить все строки результата. Spark выполнил план и передал данные в Python в виде таблицы {\ttfamily pyarrow.Table}. В ней 15 755 строк, по одной на каждую уникальную пару. Сумма частот равна 104 741. Подсчёт этой суммы и сортировка для топ-10 происходят уже в Python и дополнительных заданий Spark не запускают.
+
+
+\newpage
+{\raggedright\bfseries\fontsize{15}{18}\selectfont Вопрос 2. На сколько стадий Spark разбил расчёт? Выберите одну стадию на графе и покажите, какие операции вашего кода в ней выполнялись.\par}\vspace{5pt}
+
+\normalsize\setlength{\parskip}{7pt}
+\textbf{Ответ.} Spark разбил Job 0 на \textbf{две стадии}. На снимке в разделе 5 указано {\ttfamily Completed Stages: 2}. В Stage 0 успешно выполнилась одна задача из одной, в Stage 1 — восемь из восьми. Итого получилось девять задач в двух стадиях.
+
+Разберу \textbf{Stage 0}. Она охватывает путь от чтения вакансий до записи промежуточных результатов для shuffle: то есть Spark читает вакансии, формирует пары навыков, считает их частоты, копит данные для расчёта медианы, после записывает промежуточные результаты для shuffle.
+
+Граница между Stage 0 и Stage 1 - Exchange, который выполняет shuffle.
+
+{\fontsize{9.5}{11.6}\selectfont
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{42mm}>{\raggedright\arraybackslash}p{49mm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Узел физического плана} & \textbf{Выражение в коде} & \textbf{Что происходит в Stage 0} \\[3pt]
+\midrule
+(1) {\ttfamily Scan parquet} и (2) {\ttfamily ColumnarToRow} & {\ttfamily spark.read.\newline schema(...).\newline parquet(...)} & Spark читает столбцы {\ttfamily skills} и {\ttfamily salary\_net\_rub} пакетами и преобразует данные в строки для следующих операций. \\[3pt]
+(3) {\ttfamily Generate} & {\ttfamily following\_skills}, {\ttfamily F.transform}, {\ttfamily F.flatten}, {\ttfamily F.explode(pairs)} & Для каждого навыка берутся следующие за ним элементы. Каждая пара становится отдельной строкой с зарплатой исходной вакансии. \\[3pt]
+(4) {\ttfamily Project} & {\ttfamily .withColumn(\newline "stack\_size"{},\newline F.size("skills"))} & Spark вычисляет размер уже сформированной пары. Для каждой выходной строки он равен 2. \\[3pt]
+(5)\newline {\ttfamily ObjectHashAggregate} & {\ttfamily .groupBy(\newline "stack\_size"{},\newline "skills").\newline agg(...)} & Внутри входной партиции Spark считает вакансии и непустые зарплаты, а также накапливает данные для точной медианы. \\[3pt]
+(6) {\ttfamily Exchange}, сторона записи & Группировка по двум столбцам & Spark распределяет промежуточные результаты по выходным партициям и записывает их для Stage 1. \\[3pt]
+\bottomrule\end{tabularx}\par}
+
+Например, для вакансии с навыками {\ttfamily [java, kafka, sql]} узел (3) создаёт три строки. Пара {\ttfamily [java, kafka]} встречается среди них один раз. В Silver навыки уже отсортированы и очищены от повторов, поэтому {\ttfamily count("*")} для этой пары увеличивается ровно на одну вакансию. Если зарплата отсутствует, {\ttfamily count("salary\_net\_rub")} при этом не увеличивается.
+
+На графе Stage 1 начинается с чтения данных {\ttfamily Exchange}. Второй {\ttfamily ObjectHashAggregate} завершает расчёт по каждому ключу, после чего результат передаётся в Python.
+
+
+\newpage
+{\raggedright\bfseries\fontsize{15}{18}\selectfont Вопрос 3. Найдите в плане одну перетасовку (shuffle). По какому ключу Spark перераспределил данные между партициями и зачем это понадобилось?\par}\vspace{5pt}
+
+\normalsize\setlength{\parskip}{7pt}
+\textbf{Ответ.} Перетасовка видна в узле \textbf{(6) Exchange}. В его описании есть строка
+
+{\small\ttfamily\raggedright {\ttfamily Arguments: hashpartitioning(stack\_size\#8, skills\#6, 8), ENSURE\_REQUIREMENTS, [plan\_id=34]}\par}
+
+Ключ состоит из двух полей — \textbf{размера сочетания и массива навыков}. Он совпадает с аргументами {\ttfamily .groupBy("stack\_size"{}, "skills")}. Например, для пары Java и Kafka ключ имеет вид {\ttfamily (2, ["java"{}, "kafka"])}. Суффиксы {\ttfamily \#8} и {\ttfamily \#6} обозначают идентификаторы столбцов в плане. Последнее число {\ttfamily 8} задаёт количество выходных партиций и соответствует настройке {\ttfamily spark.sql.shuffle.partitions}.
+
+Spark вычисляет хеш составного ключа и по нему выбирает партицию. Все промежуточные данные одной пары попадают в одну партицию. При этом партиция может содержать разные пары. Так это позволяет агрегатору получить все данные каждого ключа, объединить счётчики и вычислить медиану по всем известным зарплатам пары.
+
+В этом запуске на входе была всего одна задача. Даже при таком входе Spark выполнил запланированное перераспределение из одной партиции в восемь для финальной агрегации. На графе одна стрелка соединяет две стороны {\ttfamily Exchange}.
+
+
+\newpage
+{\raggedright\bfseries\fontsize{15}{18}\selectfont Вопрос 4. Перескажите своими словами, какими получились основные шаги плана и графа с точки зрения порядка операций. Совпадает ли их порядок с тем, в котором вы записали преобразования в коде? Приведите несколько примеров.\par}\vspace{5pt}
+
+\normalsize\setlength{\parskip}{7pt}
+\textbf{Ответ.} Основной порядок совпадает. Сначала Spark читает вакансии, затем формирует пары, вычисляет их размер и группирует строки для расчёта частот и медианы. При этом несколько выражений кода могут выполняться внутри одного узла, а одна агрегация в коде разбивается на несколько физических операций.
+
+Физический план читаем от источника (1) к результату (7). На графе идем по стрелкам от {\ttfamily Scan parquet} в Stage 0 через границу стадий к финальной агрегации в Stage 1.
+
+\hangindent=1.5em\noindent\makebox[1.5em][l]{1.}\textbf{Формирование пар.} В коде я сначала задаю выражение {\ttfamily pairs}, затем передаю его в {\ttfamily F.explode(pairs)}. В физическом плане все шаги видны в узле (3) {\ttfamily Generate}. В аргумент {\ttfamily explode} (превращает каждую пару в отдельную строку) вложены {\ttfamily transform} (внешний вызов перебирает навыки вакансии), {\ttfamily slice} (выбирает навыки, стоящие после текущего), ещё один {\ttfamily transform} (составляет пару из текущего навыка и каждого следующего) и {\ttfamily flatten} (объединяет полученные списки пар в один список). Отдельной стадии для вычисления {\ttfamily pairs} нет.\par
+\hangindent=1.5em\noindent\makebox[1.5em][l]{2.}\textbf{Расчёт размера.} В коде {\ttfamily withColumn} идёт после {\ttfamily explode}. В плане за {\ttfamily Generate (3)} следует {\ttfamily Project (4)}, который считает {\ttfamily size(skills\#6)}. Это важно для вакансии с тремя навыками. Длина исходного массива равна 3, а размер каждого полученного сочетания равен 2.\par
+\hangindent=1.5em\noindent\makebox[1.5em][l]{3.}\textbf{Группировка.} В коде записан один вызов {\ttfamily groupBy(...).\allowbreak{}agg(...)}. В плане видны частичная агрегация (5), перераспределение (6) и финальная агрегация (7). На графе эти две агрегации находятся в разных стадиях. Границу между ними Spark добавил сам, хотя в коде нет явного вызова {\ttfamily repartition()}.\par
+\hangindent=1.5em\noindent\makebox[1.5em][l]{4.}\textbf{Медиана.} В коде использована {\ttfamily F.median("salary\_net\_rub")}. В узле (5) ей соответствует {\ttfamily partial\_percentile(..., 0.5, ...)}, а в узле (7) — {\ttfamily percentile(..., 0.5, ...)} с приведением к {\ttfamily decimal(16,3)}. Spark объединяет накопленные данные о зарплатах и находит 50-й процентиль по всей группе. Усреднения локальных медиан здесь нет.\par
+
+
+Порядок вывода таблицы тоже можно проверить по плану. Узла {\ttfamily Sort} в нём нет, потому что я выбрал десять самых частых пар уже после возврата таблицы из {\ttfamily toArrow()}.
+
+
+\newpage
+{\raggedright\bfseries\fontsize{15}{18}\selectfont Вопрос 5. Как по плану понять, использовался ли кэш? Если да, укажите, какой промежуточный результат был сохранён и где он переиспользуется. Если нет, покажите, обращаются ли разные части плана к одним и тем же данным.\par}\vspace{5pt}
+
+\normalsize\setlength{\parskip}{7pt}
+\textbf{Ответ.} В этом расчёте \textbf{кэш Spark для DataFrame не использовался}. В коде нет вызовов {\ttfamily cache()} или {\ttfamily persist()}. При чтении закэшированного DataFrame в физическом плане можно было бы увидеть {\ttfamily InMemoryTableScan} и описание {\ttfamily InMemoryRelation}. В нашем плане оба отсутствуют.
+
+В описании {\ttfamily Scan parquet (1)} встречается {\ttfamily InMemoryFileIndex} - это относится к индексу входных файлов. Само по себе оно не означает, что Spark сохранил в кэше строки вакансий или результат расчёта пар.
+
+Чтобы проверить повторное чтение, я проследил путь от источника до обеих агрегаций.
+
+\hangindent=1.5em\noindent\makebox[1.5em][l]{\textbullet}У плана одна ветка и один узел {\ttfamily Scan parquet (1)} с путём к {\ttfamily data/silver.parquet}. На графе чтение файла есть только в Stage 0.\par
+\hangindent=1.5em\noindent\makebox[1.5em][l]{\textbullet}Оба счётчика и медиана используют один поток строк из {\ttfamily Project (4)}. Все три функции перечислены вместе в узле (5). Отдельных веток чтения Silver для частоты и для медианы нет.\par
+\hangindent=1.5em\noindent\makebox[1.5em][l]{\textbullet}В Stage 1 узел (7) получает от {\ttfamily Exchange (6)} ключи, частичные счётчики и буфер для медианы. Повторного обращения к исходному Parquet в этой стадии нет.\par
+
+
+\end{document}
