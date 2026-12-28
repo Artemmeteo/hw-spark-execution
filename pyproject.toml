@@ -1,0 +1,11 @@
+[project]
+name = "hw-spark-execution"
+version = "0.1.0"
+description = "Физический план и стадии расчёта пар навыков в Spark"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "pyspark==4.0.2",
+    "pyarrow==26.0.1",
+    "pandas>=2.2,<3",
+    "ipykernel>=6",
+]

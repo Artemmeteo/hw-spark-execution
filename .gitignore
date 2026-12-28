@@ -1,0 +1,9 @@
+.venv/
+.env
+.cache/
+.idea/
+.ipynb_checkpoints/
+__pycache__/
+artifacts/
+spark-warehouse/
+.DS_Store
